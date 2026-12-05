@@ -35,14 +35,14 @@ public class ExchangeController {
         @Size(max = 2000) String requestMessage
     ) {}
 
-    // Data required to update exchange status
+    // Data required to accept or reject an exchange
     public record StatusUpdateRequest(
         @NotBlank
         @Pattern(regexp = "accepted|rejected")
         String status
     ) {}
 
-    // Get the current logged-in user's database ID
+    // Get the authenticated user's database ID
     private Long getCurrentUserId(Principal principal) {
 
         if (principal == null) {
@@ -85,7 +85,6 @@ public class ExchangeController {
                 ));
         }
 
-        // Verify that the teacher offers the skill
         Boolean canTeach = jdbcTemplate.queryForObject(
             """
             SELECT EXISTS (
@@ -139,7 +138,7 @@ public class ExchangeController {
         }
     }
 
-    // API 2: View the logged-in user's exchanges
+    // API 2: View the authenticated user's exchanges
     @GetMapping
     public ResponseEntity<?> getExchanges(
             Principal principal) {
@@ -175,8 +174,7 @@ public class ExchangeController {
         return ResponseEntity.ok(exchanges);
     }
 
-    // API 3: Accept or reject an exchange
-    // Only the assigned teacher can update it
+    // API 3: Teacher accepts or rejects a pending exchange
     @PatchMapping("/{id}/status")
     public ResponseEntity<?> updateExchangeStatus(
             @PathVariable Long id,
@@ -199,7 +197,6 @@ public class ExchangeController {
                 ));
         }
 
-        // Only the teacher can update a pending request
         var updated = jdbcTemplate.queryForList(
             """
             UPDATE exchange_requests
@@ -218,7 +215,6 @@ public class ExchangeController {
             return ResponseEntity.ok(updated.get(0));
         }
 
-        // Check for a request assigned to this teacher
         List<String> statuses = jdbcTemplate.queryForList(
             """
             SELECT status
@@ -240,8 +236,81 @@ public class ExchangeController {
 
         return ResponseEntity.status(HttpStatus.CONFLICT)
             .body(Map.of(
+                "error", "Only pending requests can be updated"
+            ));
+    }
+
+    // API 4: Learner confirms exchange completion
+    @PatchMapping("/{id}/complete")
+    public ResponseEntity<?> completeExchange(
+            @PathVariable Long id,
+            Principal principal) {
+
+        Long learnerId = getCurrentUserId(principal);
+
+        if (learnerId == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                .body(Map.of(
+                    "error", "Authentication required"
+                ));
+        }
+
+        if (id == null || id <= 0) {
+            return ResponseEntity.badRequest().body(
+                Map.of(
+                    "error", "Invalid exchange request ID"
+                ));
+        }
+
+        // Only the assigned learner can complete
+        // an exchange that has been accepted.
+        var updated = jdbcTemplate.queryForList(
+            """
+            UPDATE exchange_requests
+            SET status = 'completed'
+            WHERE request_id = ?
+              AND learner_id = ?
+              AND status = 'accepted'
+            RETURNING request_id, status
+            """,
+            id,
+            learnerId
+        );
+
+        if (!updated.isEmpty()) {
+            return ResponseEntity.ok(
+                Map.of(
+                    "message", "Exchange completed successfully",
+                    "request_id", id,
+                    "status", "completed"
+                )
+            );
+        }
+
+        // Hide requests that don't belong to the learner
+        List<String> statuses = jdbcTemplate.queryForList(
+            """
+            SELECT status
+            FROM exchange_requests
+            WHERE request_id = ?
+              AND learner_id = ?
+            """,
+            String.class,
+            id,
+            learnerId
+        );
+
+        if (statuses.isEmpty()) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                .body(Map.of(
+                    "error", "Exchange request not found"
+                ));
+        }
+
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+            .body(Map.of(
                 "error",
-                "Only pending requests can be updated"
+                "Only accepted exchanges can be completed"
             ));
     }
 }
