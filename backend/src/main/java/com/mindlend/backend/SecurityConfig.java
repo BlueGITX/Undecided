@@ -38,11 +38,10 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 @EnableWebSecurity
 public class SecurityConfig {
 
-    // Allow approved frontend origins to access the API.
-    // The environment variable can override local development origins.
+    // Approved frontend origins
     @Bean
     public CorsConfigurationSource corsConfigurationSource(
-        @Value("${MINDLEND_FRONTEND_ORIGINS:http://localhost:5500,http://127.0.0.1:5500,http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000,http://127.0.0.1:3000}")
+        @Value("${MINDLEND_FRONTEND_ORIGINS:http://localhost:8765,http://127.0.0.1:8765,http://localhost:5500,http://127.0.0.1:5500,http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000,http://127.0.0.1:3000}")
         String frontendOrigins
     ) {
 
@@ -72,9 +71,7 @@ public class SecurityConfig {
             "X-XSRF-TOKEN"
         ));
 
-        // Allow browser session cookies.
         config.setAllowCredentials(true);
-
         config.setMaxAge(3600L);
 
         UrlBasedCorsConfigurationSource source =
@@ -85,7 +82,6 @@ public class SecurityConfig {
         return source;
     }
 
-    // Configure MindLend security.
     @Bean
     public SecurityFilterChain securityFilterChain(
             HttpSecurity http,
@@ -93,10 +89,8 @@ public class SecurityConfig {
     ) throws Exception {
 
         http
-            // Enable CORS support.
             .cors(Customizer.withDefaults())
 
-            // Persist authentication using HTTP sessions.
             .securityContext(context ->
                 context.securityContextRepository(
                     securityContextRepository
@@ -105,7 +99,7 @@ public class SecurityConfig {
 
             .authorizeHttpRequests(auth -> auth
 
-                // Public GET endpoints.
+                // Public GET endpoints
                 .requestMatchers(
                     HttpMethod.GET,
                     "/api/health",
@@ -118,25 +112,22 @@ public class SecurityConfig {
                     "/api/auth/csrf"
                 ).permitAll()
 
-                // Public registration and login.
+                // Registration and login
                 .requestMatchers(
                     HttpMethod.POST,
                     "/api/auth/register",
                     "/api/auth/login"
                 ).permitAll()
 
-                // Other endpoints require authentication.
+                // Private endpoints
                 .anyRequest().authenticated()
             )
 
-            // Keep CSRF protection enabled.
             .csrf(Customizer.withDefaults())
 
-            // Disable default HTML and Basic authentication.
             .formLogin(AbstractHttpConfigurer::disable)
             .httpBasic(AbstractHttpConfigurer::disable)
 
-            // Session-based logout.
             .logout(logout -> logout
                 .logoutUrl("/api/auth/logout")
                 .logoutSuccessHandler(
@@ -147,7 +138,6 @@ public class SecurityConfig {
                 )
             )
 
-            // Unauthenticated API requests return HTTP 401.
             .exceptionHandling(ex -> ex
                 .authenticationEntryPoint(
                     (request, response, exception) ->
@@ -158,19 +148,16 @@ public class SecurityConfig {
         return http.build();
     }
 
-    // Store authenticated users in HTTP sessions.
     @Bean
     public SecurityContextRepository securityContextRepository() {
         return new HttpSessionSecurityContextRepository();
     }
 
-    // Secure password hashing.
     @Bean
     public PasswordEncoder passwordEncoder() {
         return new BCryptPasswordEncoder();
     }
 
-    // Load users from Neon PostgreSQL.
     @Bean
     public UserDetailsService userDetailsService(
             JdbcTemplate jdbcTemplate) {
@@ -210,7 +197,6 @@ public class SecurityConfig {
         };
     }
 
-    // Verify credentials against stored password hashes.
     @Bean
     public AuthenticationManager authenticationManager(
             UserDetailsService userDetailsService,
