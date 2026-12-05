@@ -1,12 +1,14 @@
 
 package com.mindlend.backend;
 
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
 import jakarta.servlet.http.HttpServletResponse;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -28,11 +30,62 @@ import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
 import org.springframework.security.web.context.SecurityContextRepository;
 
+import org.springframework.web.cors.CorsConfiguration;
+import org.springframework.web.cors.CorsConfigurationSource;
+import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
+
 @Configuration
 @EnableWebSecurity
 public class SecurityConfig {
 
-    // Configure access permissions for MindLend APIs
+    // Allow approved frontend origins to access the API.
+    // The environment variable can override local development origins.
+    @Bean
+    public CorsConfigurationSource corsConfigurationSource(
+        @Value("${MINDLEND_FRONTEND_ORIGINS:http://localhost:5500,http://127.0.0.1:5500,http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000,http://127.0.0.1:3000}")
+        String frontendOrigins
+    ) {
+
+        CorsConfiguration config = new CorsConfiguration();
+
+        List<String> allowedOrigins = Arrays.stream(
+                frontendOrigins.split(","))
+            .map(String::trim)
+            .filter(origin -> !origin.isEmpty())
+            .toList();
+
+        config.setAllowedOrigins(allowedOrigins);
+
+        config.setAllowedMethods(List.of(
+            "GET",
+            "POST",
+            "PUT",
+            "PATCH",
+            "DELETE",
+            "OPTIONS"
+        ));
+
+        config.setAllowedHeaders(List.of(
+            "Content-Type",
+            "Accept",
+            "X-CSRF-TOKEN",
+            "X-XSRF-TOKEN"
+        ));
+
+        // Allow browser session cookies.
+        config.setAllowCredentials(true);
+
+        config.setMaxAge(3600L);
+
+        UrlBasedCorsConfigurationSource source =
+            new UrlBasedCorsConfigurationSource();
+
+        source.registerCorsConfiguration("/**", config);
+
+        return source;
+    }
+
+    // Configure MindLend security.
     @Bean
     public SecurityFilterChain securityFilterChain(
             HttpSecurity http,
@@ -40,6 +93,10 @@ public class SecurityConfig {
     ) throws Exception {
 
         http
+            // Enable CORS support.
+            .cors(Customizer.withDefaults())
+
+            // Persist authentication using HTTP sessions.
             .securityContext(context ->
                 context.securityContextRepository(
                     securityContextRepository
@@ -48,7 +105,7 @@ public class SecurityConfig {
 
             .authorizeHttpRequests(auth -> auth
 
-                // Public endpoints: no login required
+                // Public GET endpoints.
                 .requestMatchers(
                     HttpMethod.GET,
                     "/api/health",
@@ -61,25 +118,25 @@ public class SecurityConfig {
                     "/api/auth/csrf"
                 ).permitAll()
 
-                // Public registration and login
+                // Public registration and login.
                 .requestMatchers(
                     HttpMethod.POST,
                     "/api/auth/register",
                     "/api/auth/login"
                 ).permitAll()
 
-                // All other endpoints require authentication
+                // Other endpoints require authentication.
                 .anyRequest().authenticated()
             )
 
-            // Keep CSRF protection enabled
+            // Keep CSRF protection enabled.
             .csrf(Customizer.withDefaults())
 
-            // Disable default HTML and Basic authentication
+            // Disable default HTML and Basic authentication.
             .formLogin(AbstractHttpConfigurer::disable)
             .httpBasic(AbstractHttpConfigurer::disable)
 
-            // Session-based logout
+            // Session-based logout.
             .logout(logout -> logout
                 .logoutUrl("/api/auth/logout")
                 .logoutSuccessHandler(
@@ -90,7 +147,7 @@ public class SecurityConfig {
                 )
             )
 
-            // Return 401 when authentication is required
+            // Unauthenticated API requests return HTTP 401.
             .exceptionHandling(ex -> ex
                 .authenticationEntryPoint(
                     (request, response, exception) ->
@@ -101,19 +158,19 @@ public class SecurityConfig {
         return http.build();
     }
 
-    // Store authenticated users in HTTP sessions
+    // Store authenticated users in HTTP sessions.
     @Bean
     public SecurityContextRepository securityContextRepository() {
         return new HttpSessionSecurityContextRepository();
     }
 
-    // Secure password hashing
+    // Secure password hashing.
     @Bean
     public PasswordEncoder passwordEncoder() {
         return new BCryptPasswordEncoder();
     }
 
-    // Load registered users from Neon PostgreSQL
+    // Load users from Neon PostgreSQL.
     @Bean
     public UserDetailsService userDetailsService(
             JdbcTemplate jdbcTemplate) {
@@ -153,7 +210,7 @@ public class SecurityConfig {
         };
     }
 
-    // Authenticate users using database passwords
+    // Verify credentials against stored password hashes.
     @Bean
     public AuthenticationManager authenticationManager(
             UserDetailsService userDetailsService,
