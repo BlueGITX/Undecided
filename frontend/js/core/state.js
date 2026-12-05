@@ -23,6 +23,7 @@ const defaultUI = () => ({
   esk: null,
   eav: null,
   err: '',
+  busy: 0,
   sent: 0,
   done: 0,
 });

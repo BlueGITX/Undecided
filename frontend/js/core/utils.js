@@ -20,6 +20,7 @@ function toast(t) {
   setTimeout(() => d.remove(), 1800);
 }
 
+
 const ok = (t) => t && F.pw1 && F.pw1.length >= 8;
 const str = (p) => {
   p = p || '';

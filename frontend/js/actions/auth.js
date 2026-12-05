@@ -63,7 +63,7 @@ Object.assign(A, {
     redraw();
   },
 
-  signin() {
+  async signin() {
     const em = String(F.em || '')
         .trim()
         .toLowerCase(),
@@ -71,7 +71,14 @@ Object.assign(A, {
     if (!Api.isValidEmail(em)) S.err = 'Enter a valid email address';
     else if (!pw) S.err = 'Enter your password';
     else {
-      const r = Api.signIn(em, pw);
+      if (S.busy) return;
+      const sc = S.sc;
+      S.busy = 1;
+      S.err = '';
+      redraw();
+      const r = await Api.signIn(em, pw);
+      S.busy = 0;
+      if (S.sc !== sc) return;
       if (!r.ok) S.err = r.error;
       else {
         startSession(r.account);
@@ -91,7 +98,7 @@ Object.assign(A, {
     redraw();
   },
 
-  signup() {
+  async signup() {
     const em = String(F.em || '')
         .trim()
         .toLowerCase(),
@@ -101,7 +108,18 @@ Object.assign(A, {
     else if (!S.terms) S.err = 'Please accept the Terms';
     else if (String(F.pw1 || '') !== String(F.pw2 || '') || !ok(1)) S.err = 'Weak Password or unmatched password';
     else {
-      const r = Api.signUp(un, em, F.pw1);
+      if (S.busy) return;
+      const sc = S.sc;
+      S.busy = 1;
+      S.err = '';
+      redraw();
+      const r = await Api.signUp(un, em, F.pw1);
+      S.busy = 0;
+      if (S.sc !== sc) return;
+      if (!r.ok) {
+        S.err = r.error;
+        return redraw();
+      }
       startSession(r.account);
       S.err = '';
       return go('skills');

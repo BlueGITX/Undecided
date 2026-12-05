@@ -1,4 +1,3 @@
-
 function bindEvents() {
   if (bindEvents.done) return;
   bindEvents.done = true;
@@ -63,5 +62,6 @@ function bindEvents() {
     else if (S.sc == 'signup' && m == 'pw2') A.signup();
   });
 
+  // Keep the desktop sidebar in sync with whatever screen is drawn
   new MutationObserver(syncSB).observe($('#v'), { childList: true });
 }

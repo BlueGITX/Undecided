@@ -10,7 +10,7 @@ Object.assign(A, {
     redraw();
   },
 
-  /* Messages list */
+
   ma(d) {
     S.ma = +d.k;
     redraw();
@@ -99,7 +99,6 @@ Object.assign(A, {
     redraw();
     toast('Reply sent');
   },
-
 
   rv(d) {
     const g = S.rg,

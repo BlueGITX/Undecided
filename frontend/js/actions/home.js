@@ -1,4 +1,3 @@
-
 const TAB_SCREENS = { home: 'home', search: 'search', msg: 'msgs', rev: 'reviews', profile: 'profile' };
 
 Object.assign(A, {
@@ -30,7 +29,6 @@ Object.assign(A, {
   chat(d) {
     go('chat', { id: +d.id });
   },
-
   request(d) {
     const id = +d.id;
     if (S.req[id] == 'acc') {
@@ -117,4 +115,3 @@ Object.assign(A, {
     ovl('thx');
   },
 });
-s
