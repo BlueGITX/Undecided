@@ -1,6 +1,8 @@
 
 package com.mindlend.backend;
 
+import java.security.Principal;
+import java.util.List;
 import java.util.Map;
 
 import jakarta.validation.Valid;
@@ -28,30 +30,62 @@ public class ExchangeController {
 
     // Data required to create an exchange
     public record ExchangeRequest(
-        @NotNull @Positive Long learnerId,
         @NotNull @Positive Long teacherId,
         @NotNull @Positive Long skillId,
         @Size(max = 2000) String requestMessage
     ) {}
 
-    // Data required to update an exchange status
+    // Data required to update exchange status
     public record StatusUpdateRequest(
         @NotBlank
         @Pattern(regexp = "accepted|rejected")
         String status
     ) {}
 
-    // API 1: Create an exchange request
-    @PostMapping
-    public ResponseEntity<Map<String, Object>> createExchange(
-            @Valid @RequestBody ExchangeRequest request) {
+    // Get the current logged-in user's database ID
+    private Long getCurrentUserId(Principal principal) {
 
-        if (request.learnerId().equals(request.teacherId())) {
-            return ResponseEntity.badRequest().body(
-                Map.of("error", "You cannot teach yourself")
-            );
+        if (principal == null) {
+            return null;
         }
 
+        List<Long> users = jdbcTemplate.query(
+            """
+            SELECT user_id
+            FROM users
+            WHERE LOWER(email) = LOWER(?)
+            LIMIT 1
+            """,
+            (rs, rowNum) -> rs.getLong("user_id"),
+            principal.getName()
+        );
+
+        return users.isEmpty() ? null : users.get(0);
+    }
+
+    // API 1: Create an exchange request
+    @PostMapping
+    public ResponseEntity<?> createExchange(
+            @Valid @RequestBody ExchangeRequest request,
+            Principal principal) {
+
+        Long learnerId = getCurrentUserId(principal);
+
+        if (learnerId == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                .body(Map.of(
+                    "error", "Authentication required"
+                ));
+        }
+
+        if (learnerId.equals(request.teacherId())) {
+            return ResponseEntity.badRequest().body(
+                Map.of(
+                    "error", "You cannot teach yourself"
+                ));
+        }
+
+        // Verify that the teacher offers the skill
         Boolean canTeach = jdbcTemplate.queryForObject(
             """
             SELECT EXISTS (
@@ -69,8 +103,9 @@ public class ExchangeController {
 
         if (!Boolean.TRUE.equals(canTeach)) {
             return ResponseEntity.badRequest().body(
-                Map.of("error", "Teacher does not offer this skill")
-            );
+                Map.of(
+                    "error", "Teacher does not offer this skill"
+                ));
         }
 
         try {
@@ -83,7 +118,7 @@ public class ExchangeController {
                 RETURNING request_id
                 """,
                 Long.class,
-                request.learnerId(),
+                learnerId,
                 request.teacherId(),
                 request.skillId(),
                 request.requestMessage()
@@ -98,20 +133,24 @@ public class ExchangeController {
 
         } catch (DataIntegrityViolationException e) {
             return ResponseEntity.badRequest().body(
-                Map.of("error", "Invalid exchange request")
-            );
+                Map.of(
+                    "error", "Invalid exchange request"
+                ));
         }
     }
 
-    // API 2: View a user's exchange requests
+    // API 2: View the logged-in user's exchanges
     @GetMapping
     public ResponseEntity<?> getExchanges(
-            @RequestParam Long userId) {
+            Principal principal) {
 
-        if (userId <= 0) {
-            return ResponseEntity.badRequest().body(
-                Map.of("error", "Invalid user ID")
-            );
+        Long userId = getCurrentUserId(principal);
+
+        if (userId == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                .body(Map.of(
+                    "error", "Authentication required"
+                ));
         }
 
         var exchanges = jdbcTemplate.queryForList(
@@ -124,8 +163,9 @@ public class ExchangeController {
                    request_message,
                    created_at
             FROM exchange_requests
-            WHERE learner_id = ? OR teacher_id = ?
-            ORDER BY created_at DESC
+            WHERE learner_id = ?
+               OR teacher_id = ?
+            ORDER BY created_at DESC, request_id DESC
             LIMIT 100
             """,
             userId,
@@ -135,46 +175,63 @@ public class ExchangeController {
         return ResponseEntity.ok(exchanges);
     }
 
-    // API 3: Accept or reject an exchange request
-    // DEVELOPMENT ONLY: Add authentication before deployment
+    // API 3: Accept or reject an exchange
+    // Only the assigned teacher can update it
     @PatchMapping("/{id}/status")
     public ResponseEntity<?> updateExchangeStatus(
             @PathVariable Long id,
-            @Valid @RequestBody StatusUpdateRequest request) {
+            @Valid @RequestBody StatusUpdateRequest request,
+            Principal principal) {
 
-        if (id <= 0) {
-            return ResponseEntity.badRequest().body(
-                Map.of("error", "Invalid request ID")
-            );
+        Long userId = getCurrentUserId(principal);
+
+        if (userId == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                .body(Map.of(
+                    "error", "Authentication required"
+                ));
         }
 
+        if (id == null || id <= 0) {
+            return ResponseEntity.badRequest().body(
+                Map.of(
+                    "error", "Invalid exchange request ID"
+                ));
+        }
+
+        // Only the teacher can update a pending request
         var updated = jdbcTemplate.queryForList(
             """
             UPDATE exchange_requests
             SET status = ?
             WHERE request_id = ?
+              AND teacher_id = ?
               AND status = 'pending'
             RETURNING request_id, status
             """,
             request.status(),
-            id
+            id,
+            userId
         );
 
         if (!updated.isEmpty()) {
             return ResponseEntity.ok(updated.get(0));
         }
 
-        Long count = jdbcTemplate.queryForObject(
+        // Check for a request assigned to this teacher
+        List<String> statuses = jdbcTemplate.queryForList(
             """
-            SELECT COUNT(*)
+            SELECT status
             FROM exchange_requests
             WHERE request_id = ?
+              AND teacher_id = ?
             """,
-            Long.class,
-            id
+            String.class,
+            id,
+            userId
         );
 
-        if (count == null || count == 0) {
+        if (statuses.isEmpty()) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND)
                 .body(Map.of(
                     "error", "Exchange request not found"
@@ -183,7 +240,8 @@ public class ExchangeController {
 
         return ResponseEntity.status(HttpStatus.CONFLICT)
             .body(Map.of(
-                "error", "Only pending requests can be updated"
+                "error",
+                "Only pending requests can be updated"
             ));
     }
 }

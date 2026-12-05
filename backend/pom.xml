@@ -17,11 +17,15 @@
     <artifactId>backend</artifactId>
     <version>0.0.1-SNAPSHOT</version>
 
+    <name>MindLend Backend</name>
+    <description>MindLend REST API Backend</description>
+
     <properties>
         <java.version>21</java.version>
     </properties>
 
     <dependencies>
+
         <!-- REST APIs -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
@@ -41,24 +45,31 @@
             <scope>runtime</scope>
         </dependency>
 
+        <!-- Spring Security Authentication -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-security</artifactId>
+        </dependency>
+
         <!-- Password Hashing -->
         <dependency>
             <groupId>org.springframework.security</groupId>
             <artifactId>spring-security-crypto</artifactId>
         </dependency>
 
-        <!-- Registration Validation -->
+        <!-- Input Validation -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-validation</artifactId>
         </dependency>
 
-        <!-- Testing -->
+        <!-- Spring Boot Testing -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-webmvc-test</artifactId>
             <scope>test</scope>
         </dependency>
+
     </dependencies>
 
     <build>
