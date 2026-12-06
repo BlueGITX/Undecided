@@ -1,172 +1,486 @@
 
 const MockApi = (() => {
   const KEY = 'accounts';
-  const norm = (em) =>
-    String(em || '')
-      .trim()
-      .toLowerCase();
-  const all = () => Storage.local.get(KEY, {}) || {};
-  const write = (db) => Storage.local.set(KEY, db);
-  const byEmail = (em) => Object.values(all()).find((a) => a.em === norm(em)) || null;
+  const norm = (email) => String(email || '').trim().toLowerCase();
   const uid = () => 'u' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
-  const emptyProfile = () => ({ name: 'Name', user: '', em: '', av: null, bio: '', loc: '', gender: '', age: '', hobby: '', skills: [], ints: [], role: '' });
+  const emptyProfile = () => ({
+    name: 'Name', user: '', em: '', av: null, bio: '', loc: '',
+    gender: '', age: '', hobby: '', skills: [], ints: [], role: ''
+  });
 
-  function create(em, pw, profile) {
-    const db = all();
-    const id = uid();
-    db[id] = { id, em: norm(em), pw, profile: { ...emptyProfile(), ...profile, em: norm(em) }, data: seedUserData() };
-    write(db);
-    return db[id];
+  // Remove passwords saved by older MindLend versions.
+  // Keep the existing profile and prototype data.
+  function readAccounts() {
+    const saved = Storage.local.get(KEY, {});
+    const db = saved && typeof saved === 'object' && !Array.isArray(saved)
+      ? saved : {};
+    let changed = false;
+
+    for (const [id, account] of Object.entries(db)) {
+      if (!account || typeof account !== 'object') continue;
+      for (const field of ['pw', 'password', 'passwordHash']) {
+        if (Object.prototype.hasOwnProperty.call(account, field)) {
+          delete account[field];
+          changed = true;
+        }
+      }
+    }
+
+    if (changed && !Storage.local.set(KEY, db)) {
+      Storage.local.remove(KEY);
+      console.warn('MindLend: removed legacy accounts after storage cleanup failed.');
+      return {};
+    }
+    return db;
   }
+
+  function writeAccounts(db) {
+    // Never persist credential fields.
+    for (const account of Object.values(db)) {
+      if (account && typeof account === 'object') {
+        delete account.pw;
+        delete account.password;
+        delete account.passwordHash;
+      }
+    }
+    return Storage.local.set(KEY, db);
+  }
+
+  const byEmail = (email) =>
+    Object.values(readAccounts()).find((a) => a && a.em === norm(email)) || null;
+
+  function ensureLocalAccount(email, profile = {}, serverId = null) {
+    const db = readAccounts();
+    const normalizedEmail = norm(email);
+    let account = Object.values(db).find((a) => a && a.em === normalizedEmail);
+
+    if (!account) {
+      const id = uid();
+      account = {
+        id,
+        em: normalizedEmail,
+        profile: { ...emptyProfile(), ...profile, em: normalizedEmail },
+        data: seedUserData()
+      };
+      db[id] = account;
+    } else {
+      account.profile = {
+        ...emptyProfile(),
+        ...(account.profile || {}),
+        ...profile,
+        em: normalizedEmail
+      };
+    }
+
+    if (serverId != null) account.profile.bid = serverId;
+    writeAccounts(db);
+    return { ok: true, account };
+  }
+
+  // Clean up legacy accounts when api.js loads.
+  readAccounts();
 
   return {
     emptyProfile,
-    isValidEmail: (em) => /^\S+@\S+\.\S+$/.test(String(em || '').trim()),
+    ensureLocalAccount,
+
+    isValidEmail: (email) =>
+      /^\S+@\S+\.\S+$/.test(String(email || '').trim()),
 
     getAccount(id) {
-      return (id && all()[id]) || null;
+      return id ? readAccounts()[id] || null : null;
     },
 
-
-    signIn(em, pw) {
-      const acc = byEmail(em);
-      if (acc) return acc.pw === pw ? { ok: true, account: acc } : { ok: false, error: 'Wrong email or password' };
-      return { ok: true, account: create(em, pw, {}) };
+    // Password validation belongs to Spring Boot.
+    signIn() {
+      return {
+        ok: false,
+        error: 'Sign in requires the Spring Boot backend.'
+      };
     },
 
-    signUp(user, em, pw) {
-      if (byEmail(em)) return { ok: false, error: 'You have an account already!' };
-      return { ok: true, account: create(em, pw, { user }) };
-    },
-
-    accountExists: (em) => !!byEmail(em),
-
-    resetPassword(em, pw) {
-      const db = all();
-      const acc = Object.values(db).find((a) => a.em === norm(em));
-      if (acc) {
-        acc.pw = pw;
-        write(db);
+    signUp(user, email) {
+      if (byEmail(email)) {
+        return {
+          ok: false,
+          error: 'You have an account already!'
+        };
       }
-      return { ok: true };
+      return ensureLocalAccount(email, { user });
     },
 
-    verifyPassword(id, pw) {
-      const acc = all()[id];
-      return !!acc && acc.pw === pw;
+    accountExists(email) {
+      return !!byEmail(email);
     },
 
-    changePassword(id, current, next) {
-      const db = all();
-      const acc = db[id];
-      if (!acc) return { ok: false, error: 'Account not found' };
-      if (acc.pw !== current) return { ok: false, error: 'Current password is wrong' };
-      acc.pw = next;
-      write(db);
-      return { ok: true };
+    resetPassword() {
+      return {
+        ok: false,
+        error: 'Password recovery is not available yet.'
+      };
+    },
+
+    verifyPassword() {
+      return false;
+    },
+
+    changePassword() {
+      return {
+        ok: false,
+        error: 'Password changes are not available yet.'
+      };
     },
 
     save(id, profile, data) {
-      const db = all();
-      const acc = db[id];
-      if (!acc) return { ok: false, error: 'Account not found' };
-      if (profile) {
-        const em = norm(profile.em);
-        if (em && em !== acc.em) {
-          if (Object.values(db).some((a) => a.id !== id && a.em === em)) return { ok: false, error: 'This email is already used by another account' };
-          acc.em = em;
-        }
-        acc.profile = { ...acc.profile, ...profile, em: acc.em };
+      const db = readAccounts();
+      const account = db[id];
+
+      if (!account) {
+        return {
+          ok: false,
+          error: 'Account not found'
+        };
       }
-      if (data) acc.data = data;
-      write(db);
-      return { ok: true, account: acc };
+
+      if (profile) {
+        const nextEmail = norm(profile.em || account.em);
+
+        if (
+          nextEmail !== account.em &&
+          Object.values(db).some(
+            (a) => a && a.id !== id && a.em === nextEmail
+          )
+        ) {
+          return {
+            ok: false,
+            error: 'This email is already used by another account'
+          };
+        }
+
+        account.em = nextEmail;
+        account.profile = {
+          ...account.profile,
+          ...profile,
+          em: nextEmail
+        };
+      }
+
+      if (data) account.data = data;
+
+      writeAccounts(db);
+
+      return {
+        ok: true,
+        account
+      };
     },
 
-    emailTaken(em, exceptId) {
-      const a = byEmail(em);
-      return !!a && a.id !== exceptId;
-    },
+    emailTaken(email, exceptId) {
+      const account = byEmail(email);
+      return !!account && account.id !== exceptId;
+    }
   };
 })();
 
 
+// ==============================================
+// SPRING BOOT API CONNECTION
+// ==============================================
 
 const USE_MOCK = false;
-// Backend address: local backend while developing, the public backend when the site is deployed.
-// TODO: put the real public backend address in PUBLIC_BACKEND once the team has deployed it.
+
 const PUBLIC_BACKEND = 'https://<public-backend>/api';
-const IS_LOCAL = ['localhost', '127.0.0.1', ''].includes(location.hostname);
-const BASE_URL = IS_LOCAL ? 'http://localhost:8080/api' : PUBLIC_BACKEND;
+
+const IS_LOCAL = [
+  'localhost',
+  '127.0.0.1',
+  ''
+].includes(location.hostname);
+
+const BASE_URL = IS_LOCAL
+  ? 'http://localhost:8080/api'
+  : PUBLIC_BACKEND;
+
+
+// ==============================================
+// CSRF TOKEN MANAGEMENT
+// ==============================================
 
 let csrf = null;
 
 async function csrfHeader() {
   if (!csrf) {
     try {
-      const res = await fetch(BASE_URL + '/auth/csrf', { credentials: 'include' });
-      const d = res.ok ? await res.json() : null;
-      if (d && d.token) csrf = { name: d.headerName || 'X-CSRF-TOKEN', token: d.token };
-    } catch (err) {}
-  }
-  return csrf ? { [csrf.name]: csrf.token } : {};
-}
+      const res = await fetch(
+        BASE_URL + '/auth/csrf',
+        {
+          credentials: 'include'
+        }
+      );
 
-async function call(method, path, body, retried) {
-  try {
-    const headers = { 'Content-Type': 'application/json' };
-    if (method !== 'GET') Object.assign(headers, await csrfHeader());
-    const res = await fetch(BASE_URL + path, {
-      method,
-      headers,
-      credentials: 'include', // send and keep the session cookie
-      body: body ? JSON.stringify(body) : undefined,
-    });
-    const data = await res.json().catch(() => ({}));
-    const hidden = res.status === 403 || (res.status === 401 && !data.error);
-    if (hidden && method !== 'GET' && !retried) {
-      csrf = null;
-      return call(method, path, body, true);
+      const data = res.ok
+        ? await res.json()
+        : null;
+
+      if (data && data.token) {
+        csrf = {
+          name: data.headerName || 'X-CSRF-TOKEN',
+          token: data.token
+        };
+      }
+    } catch (error) {
+      console.error(
+        'Could not load CSRF token:',
+        error
+      );
     }
-    return { ok: res.ok, status: res.status, data };
-  } catch (err) {
-    return { ok: false, status: 0, data: {} };
+  }
+
+  return csrf
+    ? { [csrf.name]: csrf.token }
+    : {};
+}
+
+
+// ==============================================
+// SHARED API REQUEST FUNCTION
+// ==============================================
+
+async function call(method, path, body, retried = false) {
+  try {
+    const upperMethod = String(method).toUpperCase();
+    const headers = {};
+
+    if (body !== undefined) {
+      headers['Content-Type'] = 'application/json';
+    }
+
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(upperMethod)) {
+      Object.assign(headers, await csrfHeader());
+    }
+
+    const res = await fetch(BASE_URL + path, {
+      method: upperMethod,
+      headers,
+      credentials: 'include',
+      body: body === undefined
+        ? undefined
+        : JSON.stringify(body)
+    });
+
+    const data = await res.json().catch(() => ({}));
+
+    // Refresh a possibly stale CSRF token once.
+    if (
+      (
+        res.status === 403 ||
+        (res.status === 401 && !data.error)
+      ) &&
+      !['GET', 'HEAD', 'OPTIONS'].includes(upperMethod) &&
+      !retried
+    ) {
+      csrf = null;
+      return call(upperMethod, path, body, true);
+    }
+
+    return {
+      ok: res.ok,
+      status: res.status,
+      data
+    };
+
+  } catch (error) {
+    console.error(
+      'Backend connection failed:',
+      error
+    );
+
+    return {
+      ok: false,
+      status: 0,
+      data: {}
+    };
   }
 }
 
-const SERVER_DOWN = 'Cannot reach the server. Is the backend running?';
+const SERVER_DOWN =
+  'Cannot reach the server. Is the backend running?';
 
-function rememberServerId(result, userId) {
-  if (result.ok && userId != null) MockApi.save(result.account.id, { bid: userId }, null);
-  return result;
-}
+
+// ==============================================
+// AUTHENTICATED BACKEND API
+// ==============================================
 
 const RealApi = {
   ...MockApi,
+
+  // Let Neon enforce unique email addresses.
   accountExists: () => false,
 
-  async signIn(em, pw) {
-    const r = await call('POST', '/auth/login', { email: em, password: pw });
-    if (r.status === 0) return { ok: false, error: SERVER_DOWN };
-    if (!r.ok) return { ok: false, error: 'Wrong email or password' };
-    csrf = null; // the session id changed at login, so ask for a new token next time
-    MockApi.resetPassword(em, pw); // keep the local copy in step with the server
-    return rememberServerId(MockApi.signIn(em, pw), r.data.user_id);
+  // ------------------------------------------
+  // LOGIN
+  // ------------------------------------------
+
+  async signIn(email, password) {
+    const res = await call(
+      'POST',
+      '/auth/login',
+      {
+        email,
+        password
+      }
+    );
+
+    if (res.status === 0) {
+      return {
+        ok: false,
+        error: SERVER_DOWN
+      };
+    }
+
+    if (!res.ok) {
+      return {
+        ok: false,
+        error:
+          res.data.error ||
+          'Wrong email or password'
+      };
+    }
+
+    // Spring Boot rotates the session at login.
+    csrf = null;
+
+    // Keep prototype profile data without passwords.
+    return MockApi.ensureLocalAccount(
+      email,
+      {},
+      res.data.user_id ?? null
+    );
   },
 
-  async signUp(user, em, pw) {
-    const r = await call('POST', '/auth/register', { fullName: user, email: em, password: pw });
-    if (r.status === 0) return { ok: false, error: SERVER_DOWN };
-    if (r.status === 409) return { ok: false, error: 'You have an account already!' };
-    if (!r.ok) return { ok: false, error: r.data.error || 'Please check your details and try again' };
-    let local = MockApi.signUp(user, em, pw);
-    if (!local.ok) {
-      MockApi.resetPassword(em, pw);
-      local = MockApi.signIn(em, pw);
+  // ------------------------------------------
+  // REGISTRATION + AUTOMATIC LOGIN
+  // ------------------------------------------
+
+  async signUp(user, email, password) {
+
+    // Step 1: Register the user in Neon.
+    const reg = await call(
+      'POST',
+      '/auth/register',
+      {
+        fullName: user,
+        email,
+        password
+      }
+    );
+
+    if (reg.status === 0) {
+      return {
+        ok: false,
+        error: SERVER_DOWN
+      };
     }
-    return rememberServerId(local, r.data.user_id);
+
+    if (reg.status === 409) {
+      return {
+        ok: false,
+        error: 'You have an account already!'
+      };
+    }
+
+    if (!reg.ok) {
+      return {
+        ok: false,
+        error:
+          reg.data.error ||
+          'Please check your details and try again'
+      };
+    }
+
+    // Step 2: Refresh CSRF before login.
+    csrf = null;
+
+    // Step 3: Automatically create a login session.
+    const login = await call(
+      'POST',
+      '/auth/login',
+      {
+        email,
+        password
+      }
+    );
+
+    if (!login.ok) {
+      return {
+        ok: false,
+        error:
+          'Account created, but automatic login failed. Please sign in.'
+      };
+    }
+
+    csrf = null;
+
+    // Step 4: Save local prototype profile,
+    // associating it with the real database ID.
+    return MockApi.ensureLocalAccount(
+      email,
+      { user },
+      reg.data.user_id ?? login.data.user_id ?? null
+    );
   },
+
+  // ------------------------------------------
+  // LOGOUT
+  // ------------------------------------------
+
+  async signOut() {
+    const res = await call(
+      'POST',
+      '/auth/logout'
+    );
+
+    if (res.ok) {
+      csrf = null;
+    }
+
+    return {
+      ok: res.ok,
+      error: res.ok
+        ? null
+        : (
+          res.data.error ||
+          'Could not sign out. Please try again.'
+        )
+    };
+  },
+
+  // ------------------------------------------
+  // PASSWORD MANAGEMENT
+  // ------------------------------------------
+
+  // These require real backend endpoints.
+  resetPassword: () => ({
+    ok: false,
+    error:
+      'Password recovery is not available until the backend implements it.'
+  }),
+
+  verifyPassword: () => false,
+
+  changePassword: () => ({
+    ok: false,
+    error:
+      'Password changes are not available until the backend implements them.'
+  })
 };
 
-const Api = USE_MOCK ? MockApi : RealApi;
+
+// ==============================================
+// ACTIVE API SELECTION
+// ==============================================
+
+const Api = USE_MOCK
+  ? MockApi
+  : RealApi;
