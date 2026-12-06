@@ -94,17 +94,41 @@ const MockApi = (() => {
 
 
 const USE_MOCK = false;
-const BASE_URL = 'http://localhost:8080/api';
+// Backend address: local backend while developing, the public backend when the site is deployed.
+// TODO: put the real public backend address in PUBLIC_BACKEND once the team has deployed it.
+const PUBLIC_BACKEND = 'https://<public-backend>/api';
+const IS_LOCAL = ['localhost', '127.0.0.1', ''].includes(location.hostname);
+const BASE_URL = IS_LOCAL ? 'http://localhost:8080/api' : PUBLIC_BACKEND;
 
-/* One helper for every request. Never throws: status 0 means the server could not be reached. */
-async function call(method, path, body) {
+let csrf = null;
+
+async function csrfHeader() {
+  if (!csrf) {
+    try {
+      const res = await fetch(BASE_URL + '/auth/csrf', { credentials: 'include' });
+      const d = res.ok ? await res.json() : null;
+      if (d && d.token) csrf = { name: d.headerName || 'X-CSRF-TOKEN', token: d.token };
+    } catch (err) {}
+  }
+  return csrf ? { [csrf.name]: csrf.token } : {};
+}
+
+async function call(method, path, body, retried) {
   try {
+    const headers = { 'Content-Type': 'application/json' };
+    if (method !== 'GET') Object.assign(headers, await csrfHeader());
     const res = await fetch(BASE_URL + path, {
       method,
-      headers: { 'Content-Type': 'application/json' },
+      headers,
+      credentials: 'include', // send and keep the session cookie
       body: body ? JSON.stringify(body) : undefined,
     });
     const data = await res.json().catch(() => ({}));
+    const hidden = res.status === 403 || (res.status === 401 && !data.error);
+    if (hidden && method !== 'GET' && !retried) {
+      csrf = null;
+      return call(method, path, body, true);
+    }
     return { ok: res.ok, status: res.status, data };
   } catch (err) {
     return { ok: false, status: 0, data: {} };
@@ -126,6 +150,7 @@ const RealApi = {
     const r = await call('POST', '/auth/login', { email: em, password: pw });
     if (r.status === 0) return { ok: false, error: SERVER_DOWN };
     if (!r.ok) return { ok: false, error: 'Wrong email or password' };
+    csrf = null; // the session id changed at login, so ask for a new token next time
     MockApi.resetPassword(em, pw); // keep the local copy in step with the server
     return rememberServerId(MockApi.signIn(em, pw), r.data.user_id);
   },
