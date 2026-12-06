@@ -53,7 +53,6 @@ const MockApi = (() => {
     };
 
     write(db);
-
     return db[id];
   }
 
@@ -165,7 +164,9 @@ const MockApi = (() => {
         if (em && em !== acc.em) {
           if (
             Object.values(db).some(
-              (a) => a.id !== id && a.em === em
+              (a) =>
+                a.id !== id &&
+                a.em === em
             )
           ) {
             return {
@@ -206,14 +207,13 @@ const MockApi = (() => {
 
 
 // ==============================================
-// MINDLEND BACKEND API CONFIGURATION
+// MINDLEND BACKEND CONFIGURATION
 // ==============================================
 
 const USE_MOCK = false;
 
-// Local development backend.
-// Replace the deployment placeholder when deployed.
-const PUBLIC_BACKEND = 'https://<public-backend>/api';
+const PUBLIC_BACKEND =
+  'https://<public-backend>/api';
 
 const IS_LOCAL = [
   'localhost',
@@ -227,54 +227,85 @@ const BASE_URL = IS_LOCAL
 
 
 // ==============================================
-// CSRF AND SESSION COOKIE SUPPORT
+// CSRF TOKEN MANAGEMENT
 // ==============================================
 
-async function call(method, path, body) {
-  try {
-    const headers = {};
+let csrf = null;
 
-    if (body !== undefined) {
-      headers['Content-Type'] = 'application/json';
-    }
-
-    // Obtain a CSRF token before changing data.
-    if (
-      !['GET', 'HEAD', 'OPTIONS'].includes(
-        method.toUpperCase()
-      )
-    ) {
-      const csrfResponse = await fetch(
+async function csrfHeader() {
+  if (!csrf) {
+    try {
+      const res = await fetch(
         BASE_URL + '/auth/csrf',
         {
           credentials: 'include'
         }
       );
 
-      if (!csrfResponse.ok) {
-        return {
-          ok: false,
-          status: csrfResponse.status,
-          data: {
-            error: 'Could not obtain CSRF token'
-          }
+      const data = res.ok
+        ? await res.json()
+        : null;
+
+      if (data && data.token) {
+        csrf = {
+          name:
+            data.headerName ||
+            'X-CSRF-TOKEN',
+          token: data.token
         };
       }
+    } catch (error) {
+      console.error(
+        'Could not load CSRF token:',
+        error
+      );
+    }
+  }
 
-      const csrf = await csrfResponse.json();
+  return csrf
+    ? { [csrf.name]: csrf.token }
+    : {};
+}
 
-      headers[
-        csrf.headerName || 'X-CSRF-TOKEN'
-      ] = csrf.token;
+
+// ==============================================
+// SHARED API REQUEST FUNCTION
+// ==============================================
+
+async function call(
+  method,
+  path,
+  body,
+  retried = false
+) {
+  try {
+    const upperMethod =
+      String(method).toUpperCase();
+
+    const headers = {};
+
+    if (body !== undefined) {
+      headers['Content-Type'] =
+        'application/json';
     }
 
-    // Send the API request.
+    if (
+      !['GET', 'HEAD', 'OPTIONS'].includes(
+        upperMethod
+      )
+    ) {
+      Object.assign(
+        headers,
+        await csrfHeader()
+      );
+    }
+
     const res = await fetch(
       BASE_URL + path,
       {
-        method,
-        credentials: 'include',
+        method: upperMethod,
         headers,
+        credentials: 'include',
         body:
           body === undefined
             ? undefined
@@ -285,6 +316,32 @@ async function call(method, path, body) {
     const data = await res.json().catch(
       () => ({})
     );
+
+    // Preserve the main branch's CSRF
+    // refresh and retry behavior.
+    const possiblyStaleCsrf =
+      res.status === 403 ||
+      (
+        res.status === 401 &&
+        !data.error
+      );
+
+    if (
+      possiblyStaleCsrf &&
+      !['GET', 'HEAD', 'OPTIONS'].includes(
+        upperMethod
+      ) &&
+      !retried
+    ) {
+      csrf = null;
+
+      return call(
+        upperMethod,
+        path,
+        body,
+        true
+      );
+    }
 
     return {
       ok: res.ok,
@@ -331,7 +388,7 @@ function rememberServerId(result, userId) {
 
 
 // ==============================================
-// REAL BACKEND AUTHENTICATION
+// REAL BACKEND API
 // ==============================================
 
 const RealApi = {
@@ -369,7 +426,11 @@ const RealApi = {
       };
     }
 
-    // Keep local prototype state synchronized.
+    // Refresh CSRF after the login session
+    // is established.
+    csrf = null;
+
+    // Preserve local prototype behavior.
     MockApi.resetPassword(em, pw);
 
     return rememberServerId(
@@ -379,11 +440,12 @@ const RealApi = {
   },
 
   // ------------------------------------------
-  // REGISTER AND AUTOMATICALLY LOG IN
+  // REGISTRATION + AUTOMATIC LOGIN
   // ------------------------------------------
 
   async signUp(user, em, pw) {
-    // Step 1: Register the account in Neon.
+
+    // Step 1: Register in Spring Boot / Neon.
     const r = await call(
       'POST',
       '/auth/register',
@@ -417,8 +479,11 @@ const RealApi = {
       };
     }
 
-    // Step 2: Log into Spring Boot after registration.
-    // This establishes an authenticated session.
+    // Step 2: Get a fresh CSRF token before
+    // creating the authenticated session.
+    csrf = null;
+
+    // Step 3: Automatically log in.
     const loginResult = await call(
       'POST',
       '/auth/login',
@@ -436,7 +501,10 @@ const RealApi = {
       };
     }
 
-    // Step 3: Preserve the existing local prototype state.
+    // Login may rotate the session.
+    csrf = null;
+
+    // Step 4: Preserve the prototype profile.
     let local = MockApi.signUp(
       user,
       em,
@@ -448,7 +516,8 @@ const RealApi = {
       local = MockApi.signIn(em, pw);
     }
 
-    // Step 4: Associate local profile with database ID.
+    // Step 5: Associate the local account
+    // with its real Neon user ID.
     return rememberServerId(
       local,
       r.data.user_id
@@ -458,7 +527,9 @@ const RealApi = {
 
 
 // ==============================================
-// ACTIVE API
+// ACTIVE API SELECTION
 // ==============================================
 
-const Api = USE_MOCK ? MockApi : RealApi;
+const Api = USE_MOCK
+  ? MockApi
+  : RealApi;
