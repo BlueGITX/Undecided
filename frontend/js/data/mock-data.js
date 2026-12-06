@@ -1,17 +1,17 @@
 const IMG = {
-  logo: 'assets/img/logo.webp',
-  n: ['assets/img/nav/home.webp', 'assets/img/nav/search.webp', 'assets/img/nav/messages.webp', 'assets/img/nav/reviews.webp', 'assets/img/nav/profile.webp'],
+  logo: '../assets/img/logo.webp',
+  n: ['../assets/img/nav/home.webp', '../assets/img/nav/search.webp', '../assets/img/nav/messages.webp', '../assets/img/nav/reviews.webp', '../assets/img/nav/profile.webp'],
 };
 
 const SPL = {
-  base: 'assets/img/splash/base.webp',
-  pL: 'assets/img/splash/pL.webp',
-  pR: 'assets/img/splash/pR.webp',
-  ar: 'assets/img/splash/ar.webp',
-  br: 'assets/img/splash/br.webp',
-  mind: 'assets/img/splash/mind.webp',
-  lend: 'assets/img/splash/lend.webp',
-  tag: 'assets/img/splash/tag.webp',
+  base: '../assets/img/splash/base.webp',
+  pL: '../assets/img/splash/pL.webp',
+  pR: '../assets/img/splash/pR.webp',
+  ar: '../assets/img/splash/ar.webp',
+  br: '../assets/img/splash/br.webp',
+  mind: '../assets/img/splash/mind.webp',
+  lend: '../assets/img/splash/lend.webp',
+  tag: '../assets/img/splash/tag.webp',
 };
 
 const P = [
